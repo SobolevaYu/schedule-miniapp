@@ -4226,7 +4226,7 @@
     // СПЛЭШ
     // ═══════════════════════════════════════════════════════════
     // Заставка показывается не меньше SPLASH_MIN_MS — чтобы надпись и полоски успели доиграть
-    let SPLASH_MIN_MS = 5400;   // при повторном входе с сохранённым расписанием — короче (см. boot)
+    const SPLASH_MIN_MS = 5400;
     function hideSplash() {
       if (__splashHidden) return;
       __splashHidden = true;
@@ -4500,7 +4500,7 @@
 
       // Мгновенный показ из кэша этого же пользователя — свежие данные догрузятся в фоне
       const cached = loadCache();
-      if (cached) { SPLASH_MIN_MS = 2200; applyData(cached); showApp(); hideSplash(); }
+      if (cached) { applyData(cached); showApp(); hideSplash(); }
 
       try {
         const resp = await fetchBootstrap();

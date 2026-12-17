@@ -1893,6 +1893,7 @@
     // КОНФИГ — единственная настройка
     // ═══════════════════════════════════════════════════════════
     const WEB_APP_URL = 'https://functions.yandexcloud.net/d4ecvir6q48q50lmcd0d';   // ← адрес сервера (Yandex Cloud Functions)
+    const PROXY_URL = 'https://turno-api.boldova-yu.workers.dev';   // ← запасной адрес через посредника (для тех, у кого VPN не пускает в Яндекс)
     const BOT_LINK    = 'https://t.me/miniwfm_bot';
 
     const CONFIG_READY = /^https:\/\/\S+/.test(WEB_APP_URL);
@@ -2183,16 +2184,53 @@
       finally { clearTimeout(t); }
     }
 
+    // Два пути к серверу: напрямую в Яндекс и через посредника.
+    // Некоторые VPN не пускают в Яндекс Облако — тогда приложение само идёт через посредника.
+    const API_ROUTE_KEY = '__turno_api_route';
+    const API_URLS = [WEB_APP_URL, PROXY_URL].filter(u => /^https:\/\/\S+/.test(u));
+    let __apiUrl = null, __apiPick = null;
+    function pickApiUrl(force) {
+      if (!force && __apiUrl) return Promise.resolve(__apiUrl);
+      if (!force && __apiPick) return __apiPick;
+      if (API_URLS.length < 2) { __apiUrl = API_URLS[0]; return Promise.resolve(__apiUrl); }
+      if (!force) {
+        const saved = safeLS.get(API_ROUTE_KEY);
+        if (saved && API_URLS.indexOf(saved) !== -1) { __apiUrl = saved; return Promise.resolve(saved); }
+      }
+      // Пробуем оба пути одновременно, берём тот, что ответил первым
+      __apiPick = new Promise(resolve => {
+        let left = API_URLS.length, done = false;
+        API_URLS.forEach(u => {
+          fetchWithTimeout(u + (u.indexOf('?') === -1 ? '?' : '&') + 'ping=' + Date.now(), { method: 'GET', cache: 'no-store' }, 8000)
+            .then(r => r.ok ? r.json() : null)
+            .then(j => { if (j && j.ok && !done) { done = true; __apiUrl = u; safeLS.set(API_ROUTE_KEY, u); resolve(u); } })
+            .catch(() => {})
+            .finally(() => { if (--left === 0 && !done) { done = true; resolve(__apiUrl || API_URLS[0]); } });
+        });
+      }).finally(() => { __apiPick = null; });
+      return __apiPick;
+    }
+
     // Каждый запрос подписан Telegram — сервер сам определяет, кто вы
     async function postToServer(payload) {
       if (!CONFIG_READY) throw new Error('Приложение не настроено');
       // company — только подсказка: сервер проверяет, что вы правда в этой компании
       const body = Object.assign({ company: safeLS.get(COMPANY_KEY) || '' }, payload, { initData: getTgInitData() });
-      const res = await fetchWithTimeout(WEB_APP_URL, {
+      const opts = {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'data=' + encodeURIComponent(JSON.stringify(body))
-      });
+      };
+      const url = await pickApiUrl();
+      let res;
+      try { res = await fetchWithTimeout(url, opts); }
+      catch (e) {
+        // Путь перестал работать (включили или выключили VPN) — выбираем заново
+        safeLS.del(API_ROUTE_KEY); __apiUrl = null;
+        const alt = await pickApiUrl(true);
+        if (!alt || alt === url) throw e;
+        res = await fetchWithTimeout(alt, opts);
+      }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
       let out;
